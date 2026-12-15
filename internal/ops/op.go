@@ -146,8 +146,10 @@ type Env struct {
 	// Warn receives degradations that do not fail the command (a page or a
 	// schema the server could not render): stderr in the CLI, so -o json on
 	// stdout stays clean. Nil discards them.
-	Warn  io.Writer
-	cache resolverCache
+	Warn io.Writer
+	// WebUser and WebPassword log into the web UI for the wiki commands.
+	WebUser, WebPassword string
+	cache                resolverCache
 }
 
 // NewEnv builds an Env.

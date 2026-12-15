@@ -36,8 +36,16 @@ Alternatives (highest precedence first):
       default_type: Tarea     # optional; else the project's default type
       language: es            # optional; audit comments in Spanish (default en)
 
-Check with 'opcli whoami' and 'opcli config show'. Username/password is not
-supported by the API v3 by design.`,
+Check with 'opcli whoami' and 'opcli config show'.
+
+The wiki commands are the exception: API v3 has no wiki, so they log into
+the web UI with a login and password, which the API key cannot replace:
+  OPENPROJECT_USERNAME, OPENPROJECT_PASSWORD env vars
+(username may also go in the config file; keep the password in a secret
+manager and pass it through the environment). The session cookie is kept in
+<cache dir>/opcli/ (mode 0600) and reused until it expires, so scripts log
+in once: OpenProject blocks an account's web login for 30 minutes after 20
+attempts in a minute.`,
 	},
 	{
 		Use:   "filters",

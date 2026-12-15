@@ -34,6 +34,10 @@ type Config struct {
 	DefaultType string `mapstructure:"default_type" yaml:"default_type,omitempty"`
 	// Language of text opcli writes to the server (en, es); default en.
 	Language string `mapstructure:"language" yaml:"language,omitempty"`
+	// Username and Password open a web session for what API v3 lacks
+	// (the wiki). The password is never written by Save.
+	Username string `mapstructure:"username" yaml:"username,omitempty"`
+	Password string `mapstructure:"password" yaml:"-"`
 	// File is the config file actually read (empty when none).
 	File string `mapstructure:"-" yaml:"-"`
 }
@@ -55,6 +59,8 @@ func Load(v *viper.Viper, configFile string) (*Config, error) {
 	_ = v.BindEnv("project", "OPENPROJECT_PROJECT")
 	_ = v.BindEnv("default_type", "OPENPROJECT_DEFAULT_TYPE")
 	_ = v.BindEnv("language", "OPENPROJECT_LANGUAGE")
+	_ = v.BindEnv("username", "OPENPROJECT_USERNAME")
+	_ = v.BindEnv("password", "OPENPROJECT_PASSWORD")
 
 	if err := v.ReadInConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError

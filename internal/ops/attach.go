@@ -133,18 +133,27 @@ func blank(b []byte) {
 	}
 }
 
-// attacher uploads the files of one write. With wpID == 0 the files are
-// uploaded without a container and claimed by the work package create.
+// attacher uploads the files of one write to a container
+// ("/work_packages/42", "/wiki_pages/7"). Without one (a work package not
+// created yet) the files are uploaded alone and claimed by the create.
 type attacher struct {
 	e        *Env
-	wpID     int
+	base     string
 	existing map[string]map[string]any // attached files by name, loaded lazily
 	ids      map[string]int            // uploaded or reused, by local path
 	Uploaded []map[string]any
 }
 
 func (e *Env) newAttacher(wpID int) *attacher {
-	return &attacher{e: e, wpID: wpID, ids: map[string]int{}}
+	base := ""
+	if wpID > 0 {
+		base = fmt.Sprintf("/work_packages/%d", wpID)
+	}
+	return e.containerAttacher(base)
+}
+
+func (e *Env) containerAttacher(base string) *attacher {
+	return &attacher{e: e, base: base, ids: map[string]int{}}
 }
 
 // checkFiles verifies every file before anything is written: it exists and
@@ -165,8 +174,8 @@ func checkFiles(paths []string) error {
 	return nil
 }
 
-// upload sends path once per write, reusing an attachment of the work
-// package with the same name and size.
+// upload sends path once per write, reusing an attachment of the
+// container with the same name and size.
 func (t *attacher) upload(ctx context.Context, path string) (int, error) {
 	if id, ok := t.ids[path]; ok {
 		return id, nil
@@ -176,9 +185,9 @@ func (t *attacher) upload(ctx context.Context, path string) (int, error) {
 		return 0, err
 	}
 	name := filepath.Base(path)
-	if t.wpID > 0 {
+	if t.base != "" {
 		if t.existing == nil {
-			items, _, err := t.e.C.Collect(ctx, fmt.Sprintf("/work_packages/%d/attachments", t.wpID), nil, 0)
+			items, _, err := t.e.C.Collect(ctx, t.base+"/attachments", nil, 0)
 			if err != nil {
 				return 0, err
 			}
@@ -194,10 +203,7 @@ func (t *attacher) upload(ctx context.Context, path string) (int, error) {
 			return id, nil
 		}
 	}
-	target := "/attachments"
-	if t.wpID > 0 {
-		target = fmt.Sprintf("/work_packages/%d/attachments", t.wpID)
-	}
+	target := t.base + "/attachments"
 	res, err := t.e.C.Upload(ctx, target, path, "")
 	if err != nil {
 		return 0, fmt.Errorf("uploading %s: %w", path, err)
@@ -227,7 +233,7 @@ func (t *attacher) rewrite(ctx context.Context, text string, imgs []imageRef) (s
 // discard deletes what a failed create uploaded without a container. Best
 // effort: OpenProject also purges unclaimed attachments every night.
 func (t *attacher) discard(ctx context.Context) {
-	if t.wpID > 0 {
+	if t.base != "" {
 		return
 	}
 	for _, u := range t.Uploaded {

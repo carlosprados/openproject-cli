@@ -52,6 +52,10 @@ Tested against OpenProject 17.8 (API v3).
   ones; add, remove, move and rename columns; drag cards between columns
   (changing the field, validated against the workflow) and place them in a
   column's manual order.
+- **Wiki**: `opcli wiki list|get|create|update|delete` reads and edits a
+  project's wiki pages as Markdown (tree, rename, move, images). API v3 has no
+  wiki, so these commands use the web UI with `OPENPROJECT_USERNAME` and
+  `OPENPROJECT_PASSWORD`; the session is cached and reused until it expires.
 - **Backfill**: `opcli wp backfill` records work done without planning or
   logging — real dates, hours spread over working days, an audit comment.
 - **Time tracking**: log, list with totals and grouping (day/project/wp/activity/user), update, delete,
