@@ -7,6 +7,7 @@ Generated with `opcli docs`. Global flags: `--config`, `--url`, `--api-key`, `-o
 | `opcli api describe` | read-only | Show parameters, body fields and examples of an endpoint |
 | `opcli api endpoints` | read-only | Search the catalogue of API v3 endpoints |
 | `opcli api request` | **destructive** | Call any API v3 endpoint and print the JSON answer |
+| `opcli apply` | writes | Make OpenProject match a manifest: projects, versions, work packages, relations |
 | `opcli board card add` | writes | Put a work package on a list of a free board |
 | `opcli board card move` | writes | Move a card to another column and/or to a place in its column |
 | `opcli board card remove` | writes | Take a work package off a list of a free board (the work package stays) |
@@ -166,6 +167,82 @@ Effect: **destructive**
   opcli api request POST /api/v3/render/markdown --body '"**bold**"'
   opcli api request PATCH work_packages/42 --body '{"lockVersion":3,"subject":"New"}'
   opcli api request POST news --body-file news.json
+```
+
+## opcli apply
+
+Make OpenProject match a manifest: projects, versions, work packages, relations
+
+Read a YAML manifest and create or update what differs, so running it twice
+changes nothing the second time. Each work package carries its external key
+at the start of its subject, "[KEY] subject" (apply writes it): that is how
+the next run finds it, with no custom field to set up. A "[KEY]" work
+package in an adopt_from project (a replica made by another tool) is adopted
+and moved instead of creating a duplicate; two candidates are a problem,
+never a guess. Keep the prefix when renaming a work package by hand.
+
+On update only the fields in the entry's "owns" list are written (default:
+subject, description, type, parent, version, project); the rest belong to
+the team, and a difference there is reported as "ignored". A different
+project moves the work package (its children move only if they are in the
+manifest too).
+
+Every create and update is validated by the server first. --dry-run prints
+the whole plan and every problem at once: types not enabled in a project,
+required fields without a value,
+unknown users or versions, keys that point nowhere. Without --dry-run any
+problem stops apply before it writes anything. Work packages of projects
+the manifest creates are validated when their project exists.
+
+Order: projects, versions, work packages (parents first), relations,
+--prune. Notifications are off unless --notify. If a write fails, run it
+again: what was written has its key and is matched.
+
+--prune closes only work packages whose key shares a prefix with the
+manifest's keys ("ENOGV8-" for ENOGV8-4298), so "[URGENT] …" is never
+touched.
+
+Manifest:
+  adopt_from: [OLD]                # projects holding "[KEY] …" replicas
+  projects:
+    - identifier: WEB              # matched by identifier
+      name: Website
+      parent: CUSTOMER
+      status: on_track
+      description: …
+      versions: [{name: Phase 1, start: 2026-11-16, end: 2027-02-01}]
+  work_packages:
+    - key: WEB-12                  # the external key: no spaces or "]"
+      project: WEB
+      type: Task
+      subject: Design                # written as "[WEB-12] Design"
+      parent: WEB-1                # the key of another entry
+      version: Phase 1
+      start: 2026-11-16
+      due: 2026-12-01              # a milestone: due only (or start = due)
+      assignee: jane@example.com   # also responsible: (accountable)
+      status: In progress
+      priority: High
+      estimate: 16h
+      percent_done: 40
+      description: …
+      follows: [WEB-10, {key: API-3, lag: 2}]
+      fields: {Customer: ACME}
+      owns: [subject, description, start, due]   # replaces the default
+
+Effect: writes
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--file` | string |  | **required** Manifest YAML file ('-' for stdin) |
+| `--prune` | string |  | Close the keyed work packages of the manifest's projects that are no longer in it (same key prefix), with this status (e.g. Rejected) |
+| `--notify` | bool | `false` | Send email notifications for the changes (off by default) |
+
+```sh
+  opcli apply -f manifest.yaml --dry-run
+  opcli apply -f manifest.yaml
+  opcli apply -f manifest.yaml --prune Rejected --dry-run
+  opcli apply -f manifest.yaml --dry-run -o json | jq '.problems'
 ```
 
 ## opcli board card add

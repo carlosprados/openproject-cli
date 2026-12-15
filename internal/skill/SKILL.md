@@ -1,6 +1,6 @@
 ---
 name: opcli
-description: Read and change work in an OpenProject instance from the shell with the `opcli` CLI — list and search work packages, view them with comments and history, create, update (custom fields by name), change status along the workflow, comment (with images and @mentions that notify), dry-run any write with server-side validation, relate, watch, attach files, build parent/child hierarchies (epics), export them as Markdown files with frontmatter, bulk-update several work packages, set personal reminders, log and review time (or run a timer), record work done after the fact (backfill), schedule meetings with agenda, participants and outcomes (minutes), view and arrange kanban boards (columns, moving and ordering cards), read and edit project wiki pages as Markdown (tree, create, update, rename, move, delete), and manage projects, versions, memberships and notifications; any other API v3 endpoint through `opcli api`. Load whenever the task mentions OpenProject, work packages (WP, #1234), tasks, bugs, epics, milestones, timesheets, time entries, "imputar horas", "apuntar horas", reminders, OpenProject meetings, agendas or minutes ("acta", "orden del día"), OpenProject boards or kanban ("tablero", columns, cards), an OpenProject wiki or wiki page, or turning notes into OpenProject work. Use INSTEAD of calling the OpenProject API by hand.
+description: Read and change work in an OpenProject instance from the shell with the `opcli` CLI — list and search work packages, view them with comments and history, create, update (custom fields by name), change status along the workflow, comment (with images and @mentions that notify), dry-run any write with server-side validation, relate, watch, attach files, build parent/child hierarchies (epics), export them as Markdown files with frontmatter, bulk-update several work packages, set personal reminders, log and review time (or run a timer), record work done after the fact (backfill), schedule meetings with agenda, participants and outcomes (minutes), view and arrange kanban boards (columns, moving and ordering cards), sync a YAML manifest of projects, versions and work packages into OpenProject repeatably (apply: "[KEY] subject" keys, no setup; adopts replicas), read and edit project wiki pages as Markdown (tree, create, update, rename, move, delete), and manage projects, versions, memberships and notifications; any other API v3 endpoint through `opcli api`. Load whenever the task mentions OpenProject, work packages (WP, #1234), tasks, bugs, epics, milestones, timesheets, time entries, "imputar horas", "apuntar horas", reminders, OpenProject meetings, agendas or minutes ("acta", "orden del día"), OpenProject boards or kanban ("tablero", columns, cards), an OpenProject wiki or wiki page, or turning notes into OpenProject work. Use INSTEAD of calling the OpenProject API by hand.
 ---
 
 # opcli — OpenProject from the shell
@@ -63,6 +63,7 @@ are UTC in JSON; text output shows them in local time, to the minute.
 | `wiki get` | `{slug, title, parent?, children?, depth, project, url, id, version, text}` |
 | `wiki create` | `{slug, title, parent?, project, url, uploaded?}` |
 | `wiki update` | `{slug, title, parent?, project, url, changed: [text, parent, title], uploaded?}` |
+| `apply` | `{dryRun?, problems: [{entry, kind, message}], warnings, projects, versions, workPackages, relations: [{key, action, id?, subject?, changes?: {field: {from, to}}, ignored?, note?}], summary: {action: n}}` (see Apply) |
 
 Records are flattened from HAL: a link becomes its title plus an id
 (`"status": "In progress", "statusId": 7`); Markdown fields are plain strings;
@@ -581,6 +582,87 @@ names work when unambiguous); a column by name or position (1 = leftmost).
   are destructive (`--yes`): removing a column loses its card order, never
   the work packages.
 
+## Apply: make OpenProject match a manifest
+
+For syncing a plan or another tracker into OpenProject, repeatably: a YAML
+manifest says what should exist, `apply` creates or updates what differs,
+and a second run changes nothing.
+
+```sh
+opcli apply -f manifest.yaml --dry-run                 # the plan and every problem
+opcli apply -f manifest.yaml                           # writes, notifications off
+opcli apply -f manifest.yaml --prune Rejected --dry-run
+opcli apply -f manifest.yaml --dry-run -o json | jq '.problems'
+```
+
+```yaml
+adopt_from: [OLD]                # projects with "[KEY] …" replicas to adopt
+projects:
+  - identifier: WEB              # matched by identifier
+    name: Website
+    parent: CUSTOMER
+    status: on_track
+    description: …
+    versions: [{name: Phase 1, start: 2026-11-16, end: 2027-02-01}]
+work_packages:
+  - key: WEB-12                  # external key: no spaces or "]"
+    project: WEB
+    type: Task
+    subject: Design              # written as "[WEB-12] Design"
+    parent: WEB-1                # another entry's key
+    version: Phase 1
+    start: 2026-11-16
+    due: 2026-12-01              # milestones: due only (sent as their one date)
+    assignee: jane@example.com   # also responsible (accountable)
+    status: In progress
+    priority: High
+    estimate: 16h
+    percent_done: 40
+    description: …
+    follows: [WEB-10, {key: API-3, lag: 2}]
+    fields: {Customer: ACME}
+    owns: [subject, description, start, due]
+```
+
+- **Matching**: the key lives at the start of the subject, `[KEY] subject`;
+  apply writes it, and the next run finds the work package by it. Nothing
+  to set up in OpenProject (no custom field). Write `subject` without the
+  prefix (it is added; one already there is not doubled). A `[KEY]` work
+  package in an `adopt_from` project (a replica made by another tool) is
+  **adopted** and moved instead of creating a duplicate. Two work packages
+  with the same key, in the manifest's projects or among the replicas, are
+  a problem: fix them by hand, apply never guesses. Whoever renames a work
+  package in the web must keep the prefix, or the next run creates a new
+  one (visible as an unexpected `create` in `--dry-run`). `key_field` from
+  older manifests is ignored with a warning.
+- **Ownership**: on create everything is written. On update only the fields
+  in `owns` (default: `subject`, `description`, `type`, `parent`,
+  `version`, `project`); a difference in any other field is listed under
+  `ignored`, so a re-plan that is not owned does not get lost silently.
+  Custom fields go in `owns` by name. A different `project` moves the work
+  package; its children only move if they are entries too.
+- **Problems** (`kind`): `web` is something only the web UI fixes (a type
+  not enabled in the project),
+  `manifest` is the file (unknown keys, a parent or `follows` key that
+  matches nothing), `server` is a value the server's form rejects (a
+  required field without value, an assignee who is not a member, a workflow
+  transition). Without `--dry-run` any problem stops apply before it writes.
+  Moving a work package needs its assignee and accountable to be members of
+  the target project.
+- Projects the manifest creates get the types active in new projects (a
+  `warning` names any other); their work packages are validated once the
+  project exists, so a run can stop there: fix it and run apply again.
+  What was written is matched by its key.
+- Order: projects (parents first), versions, work packages (parents
+  first), `follows` relations, `--prune`. `--prune STATUS` moves keyed work
+  packages of the manifest's projects that are no longer entries to that
+  status (with validation of the workflow); only keys with the same prefix
+  as the manifest's (`ENOGV8-` for `ENOGV8-4298`), so a subject such as
+  `[URGENT] …` is never taken for a key. `--notify` turns notifications
+  on.
+- Not handled by apply: categories, memberships, archiving (`membership
+  add`, `project update --archive`), comments, deleting anything.
+
 ## Projects, versions, members
 
 ```sh
@@ -752,7 +834,9 @@ Say so instead of improvising:
 - recurring meeting series and meeting sections (reachable with `opcli api
   endpoints meeting`); creating the Google Meet / Teams call itself;
 - creating or editing users, groups, roles, types, statuses, custom field
-  definitions or workflows (admin settings): read-only or web UI;
+  definitions or workflows (admin settings), enabling a type or a custom
+  field in a project, or adding a field to a type's form: read-only or web
+  UI;
 - filtering by user or version custom fields (OpenProject has no filter for
   them);
 - wiki page history lists, protection, menu items and the wiki of a project
