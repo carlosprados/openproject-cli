@@ -43,8 +43,8 @@ never a guess. Keep the prefix when renaming a work package by hand.
 On update only the fields in the entry's "owns" list are written (default:
 subject, description, type, parent, version, project); the rest belong to
 the team, and a difference there is reported as "ignored". A different
-project moves the work package (its children move only if they are in the
-manifest too).
+project moves the work package; its children move only if they are in the
+manifest too, the others stay where they are, still attached.
 
 Every create and update is validated by the server first. --dry-run prints
 the whole plan and every problem at once: types not enabled in a project,
@@ -1541,6 +1541,20 @@ func (s *applyState) writeWP(ctx context.Context, p *wpPlan) error {
 		}
 		p.id = intOf(res["id"])
 		return nil
+	}
+	if links, _ := p.body["_links"].(map[string]any); links["project"] != nil {
+		// OpenProject drags every descendant along: keep the children in
+		// place; those in the manifest move through their own entries.
+		levels, err := s.e.descendants(ctx, p.id)
+		if err != nil {
+			return err
+		}
+		var children []map[string]any
+		if len(levels) > 0 {
+			children = levels[0]
+		}
+		_, err = s.e.moveKeeping(ctx, p.id, p.body, s.wpQuery(), children)
+		return err
 	}
 	path := fmt.Sprintf("/work_packages/%d", p.id)
 	_, err := s.e.C.JSON(ctx, "PATCH", path, s.wpQuery(), p.body)

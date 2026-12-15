@@ -47,6 +47,7 @@ are UTC in JSON; text output shows them in local time, to the minute.
 | `wp update` with several ids | `{total, count, items}`: the updated work packages |
 | any write with `--dry-run` | `{dryRun: true, requests: [{method, path, query?, body?, file?}], mentioned?, unresolvedMentions?}` |
 | `time log`, `time update`, `time start`, `time stop`, `wp relation add`, `membership add`, `meeting create`, `meeting agenda add`, `meeting outcome add` | the record created/updated, with its `id` |
+| `wp move` | `{total, count, items: [{id, subject, from, to, moved: [{id, subject, from}], kept: [{id, subject, project}], warnings: [], unchanged?, dryRun?}]}`; with `--dry-run` this plan, not `requests` (see Moving) |
 | `wp remind` | the reminder (`id`, `remindAt` in UTC, `note`, `remindable`), `replaced: true` if it moved an existing one |
 | `time status` | `{running: false}` or the running entry + `running: true`, `elapsed` |
 | `wp delete`, `time delete`, `notification read`, … | `{ok: true, message}` |
@@ -363,7 +364,7 @@ opcli wp update 42 --status "In progress" --assignee me
 opcli wp update 42 --status Closed --comment "Fixed in v1.2"
 opcli wp update 42 --assignee none --version none --due-date none
 opcli wp update 42 --subject "New title" --estimate 6h --remaining 2h --percent-done 60
-opcli wp update 42 --project other-project --type Feature
+opcli wp move 42 --to other-project --type Feature    # see Moving: children move too
 opcli wp create --subject "Onboarding" --field "Customer=ACME" --field "Area=Backend" --field "Billable=yes"
 opcli wp update 42 --field "Tags=urgent,customer" --field "Points=8" --field "Due to customer=+14d"
 opcli wp update 42 --field "Customer="               # clear a custom field
@@ -445,6 +446,34 @@ opcli wp create --subject "SAML login" --parent "$EPIC"
 opcli wp update 57 --parent 42            # move under #42; --parent none detaches
 opcli wp list --parent 42 --status all -o json
 ```
+
+### Moving to another project
+
+OpenProject moves **every descendant** with a work package (children,
+grandchildren, even those living in a third project), and does not check
+them. `wp move` makes that a choice and shows what it costs:
+
+```sh
+opcli wp move 42 --to other-project --with-children --dry-run -o json | jq '.items[] | {moved, warnings}'
+opcli wp move 42 --to other-project --with-children      # all of them go
+opcli wp move 42 --to other-project --keep-children      # children stay, still attached to #42
+opcli wp move 42 43 --to other-project --keep-children --version none --assignee none
+```
+
+- With descendants and neither flag it refuses, naming how many.
+- The moved work package goes through the form: a type not enabled in the
+  target, a version it cannot see or an assignee who is not a member there
+  fails before any write. Fix it in the same call with `--type`,
+  `--version`, `--category`, `--assignee`, `--responsible`.
+- `warnings` (with `--with-children`) are what the server does to the
+  descendants without asking: versions the target cannot see and categories
+  are **cleared**; types not enabled there and assignees or accountables
+  who are not assignable members are **kept** as they are.
+- `--keep-children` detaches the direct children, moves, and attaches them
+  back (quietly, also if the move fails). Their own project, version and
+  descendants do not change.
+- `wp update --project` moves too, but drags every descendant without
+  asking or warning: prefer `wp move`.
 
 ## Time
 
@@ -640,7 +669,8 @@ work_packages:
   `version`, `project`); a difference in any other field is listed under
   `ignored`, so a re-plan that is not owned does not get lost silently.
   Custom fields go in `owns` by name. A different `project` moves the work
-  package; its children only move if they are entries too.
+  package; its children only move if they are entries too: the others stay
+  where they are, still attached (as `wp move --keep-children`).
 - **Problems** (`kind`): `web` is something only the web UI fixes (a type
   not enabled in the project),
   `manifest` is the file (unknown keys, a parent or `follows` key that

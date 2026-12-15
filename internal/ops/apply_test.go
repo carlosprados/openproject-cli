@@ -44,6 +44,12 @@ func applyServer(t *testing.T) (*httptest.Server, *[]string) {
 		switch {
 		case strings.HasSuffix(p, "/form"):
 			_, _ = w.Write([]byte(schema))
+		case p == "/api/v3/work_packages" && strings.Contains(r.URL.Query().Get("filters"), `"parent":{"operator":"=","values":["20"]}`):
+			// the replica #20 has a child of the team's, not in the manifest
+			_, _ = w.Write([]byte(`{"total":1,"count":1,"_embedded":{"elements":[
+				{"id":25,"subject":"Team sub-task","lockVersion":2,"_links":{"project":{"href":"/api/v3/projects/5"}}}]}}`))
+		case p == "/api/v3/work_packages/20":
+			_, _ = w.Write([]byte(`{"id":20,"lockVersion":4}`))
 		case p == "/api/v3/projects/DEMO":
 			_, _ = w.Write([]byte(`{"id":4,"identifier":"DEMO","name":"Demo","_links":{"status":{"href":"/api/v3/project_statuses/on_track"}}}`))
 		case p == "/api/v3/projects/OLD":
@@ -240,6 +246,21 @@ func TestApplyWritesOwnedChangesOnly(t *testing.T) {
 	}
 	if j7["subject"] != nil {
 		t.Errorf("J-7: the replica's subject already is \"[J-7] Replica\": %v", j7)
+	}
+	if j7["lockVersion"] != float64(4) {
+		t.Errorf("J-7: detaching its child changes its lock version, refetch it: %v", j7)
+	}
+	// Its child #25 is not in the manifest: it stays in OLD, still attached.
+	var seq []string
+	for _, w := range *writes {
+		if strings.Contains(w, "/work_packages/25?") || strings.Contains(w, "/work_packages/20?") {
+			seq = append(seq, w)
+		}
+	}
+	if len(seq) != 3 || !strings.Contains(seq[0], "/25?") || !strings.Contains(seq[0], `"parent":{"href":null}`) ||
+		!strings.Contains(seq[1], "/20?") ||
+		!strings.Contains(seq[2], "/25?") || !strings.Contains(seq[2], `"parent":{"href":"/api/v3/work_packages/20"}`) {
+		t.Errorf("moving J-7 must detach #25, move, attach it back: %v", seq)
 	}
 	var n1, m1 map[string]any
 	for _, w := range *writes {

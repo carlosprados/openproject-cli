@@ -69,6 +69,9 @@ Tested against OpenProject 17.8 (API v3).
 - **Meetings**: schedule with participants and a video call link, agenda items
   (free text or work packages), states, and outcomes linked to follow-up work.
 - **Reminders** on work packages, and **bulk updates** (`wp update 42 43 44 …`).
+- **Moving** to another project: `opcli wp move 42 --to ops --with-children`
+  (or `--keep-children`), with a dry run that lists the descendants that go
+  along and what the server silently clears or leaves inconsistent in them.
 - **Projects, versions, memberships, users, notifications, saved queries**,
   a deterministic JSON snapshot of a project tree with its versions
   (`opcli project snapshot`),
