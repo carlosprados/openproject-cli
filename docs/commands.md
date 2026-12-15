@@ -64,6 +64,11 @@ Generated with `opcli docs`. Global flags: `--config`, `--url`, `--api-key`, `-o
 | `opcli version list` | read-only | List versions of a project (or all visible versions with --project all) |
 | `opcli version update` | writes | Update a version (dates, status, name...) |
 | `opcli whoami` | read-only | Show the authenticated user (checks URL and API key) |
+| `opcli wiki create` | writes | Create a wiki page |
+| `opcli wiki delete` | **destructive** | Delete a wiki page |
+| `opcli wiki get` | read-only | Show a wiki page's Markdown |
+| `opcli wiki list` | read-only | List a project's wiki pages as a tree |
+| `opcli wiki update` | writes | Change a wiki page's text, title or parent |
 | `opcli wp activities` | read-only | Show comments and change history of a work package |
 | `opcli wp allowed` | read-only | Show values a work package accepts: statuses, types, priorities, versions... |
 | `opcli wp attachment delete` | **destructive** | Delete an attachment by its id |
@@ -1233,6 +1238,119 @@ Effect: read-only
 ```sh
   opcli whoami
   opcli whoami -o json
+```
+
+## opcli wiki create
+
+Create a wiki page
+
+Create a wiki page. OpenProject derives the slug from the title (accents
+and symbols dropped, "-1" added if taken): read it from the result.
+
+Local images in the Markdown are uploaded as attachments of the new page
+after it is created, and the text is saved again with their links
+(OpenProject merges both saves into one version).
+
+Effect: writes
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--project` | string |  | Project id, identifier or name (default: configured project) |
+| `--title` | string |  | **required** Page title |
+| `--parent` | string |  | Parent page slug ('none' for top level) |
+| `--text` | string |  | Page content (Markdown); local images are uploaded as attachments of the page |
+| `--comment` | string |  | Note for the page history |
+
+```sh
+  opcli wiki create -p demo-project --title "Deploy guide" --text-file deploy.md
+  opcli wiki create -p demo-project --title "Rollback" --parent deploy-guide --text "# Rollback" -m "first draft"
+  opcli wiki create -p demo-project --title "Deploy guide" --text-file deploy.md --dry-run
+```
+
+## opcli wiki delete
+
+Delete a wiki page
+
+Delete a wiki page and its history. A page with subpages needs --children:
+keep (they move to the top level) or delete (they go too).
+
+Effect: **destructive**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `<slug>` (arg) | string |  | **required** Page slug (or its URL) |
+| `--project` | string |  | Project id, identifier or name (default: configured project) |
+| `--children` | string |  | What to do with subpages: keep (move to top level) or delete |
+
+```sh
+  opcli wiki delete old-notes -p demo-project --yes
+  opcli wiki delete manual -p demo-project --children keep --yes
+```
+
+## opcli wiki get
+
+Show a wiki page's Markdown
+
+Show a wiki page: its Markdown as stored, plus (in JSON) title, parent,
+subpages, page id and current version. Text output is the Markdown alone,
+ready to redirect to a file.
+
+Effect: read-only
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `<slug>` (arg) | string |  | **required** Page slug (or its URL, or a title that names one page) |
+| `--project` | string |  | Project id, identifier or name (default: configured project) |
+| `--version` | int |  | An earlier version (default: current) |
+
+```sh
+  opcli wiki get deploy-guide -p demo-project > deploy-guide.md
+  opcli wiki get deploy-guide -p demo-project --version 3
+  opcli wiki get deploy-guide -p demo-project -o json | jq '{title, version, parent}'
+```
+
+## opcli wiki list
+
+List a project's wiki pages as a tree
+
+Effect: read-only
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--project` | string |  | Project id, identifier or name (default: configured project) |
+
+```sh
+  opcli wiki list -p demo-project
+  opcli wiki list -p demo-project -o json | jq -r '.items[] | "\(.slug)\t\(.parent // "-")"'
+```
+
+## opcli wiki update
+
+Change a wiki page's text, title or parent
+
+Change a wiki page. Only what you pass changes; text equal to the current
+one is not saved again (no new version).
+
+--title renames the page: its slug changes with it and OpenProject redirects
+the old address and links to the new one. Local images in the Markdown are
+uploaded as attachments of the page (once: same name and size are reused).
+
+Effect: writes
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `<slug>` (arg) | string |  | **required** Page slug (or its URL, or a title that names one page) |
+| `--project` | string |  | Project id, identifier or name (default: configured project) |
+| `--title` | string |  | New title (renames the page and its slug) |
+| `--parent` | string |  | Parent page slug ('none' for top level) |
+| `--text` | string |  | Page content (Markdown); local images are uploaded as attachments of the page |
+| `--comment` | string |  | Note for the page history |
+
+```sh
+  opcli wiki update deploy-guide -p demo-project --text-file deploy.md -m "Add rollback"
+  opcli wiki update deploy-guide -p demo-project --title "Deployment guide"
+  opcli wiki update rollback -p demo-project --parent none
+  opcli wiki get deploy-guide -p demo-project | sed 's/v1/v2/' | opcli wiki update deploy-guide -p demo-project --text-file -
 ```
 
 ## opcli wp activities

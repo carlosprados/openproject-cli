@@ -1,6 +1,6 @@
 ---
 name: opcli
-description: Read and change work in an OpenProject instance from the shell with the `opcli` CLI — list and search work packages, view them with comments and history, create, update (custom fields by name), change status along the workflow, comment (with images and @mentions that notify), dry-run any write with server-side validation, relate, watch, attach files, build parent/child hierarchies (epics), export them as Markdown files with frontmatter, bulk-update several work packages, set personal reminders, log and review time (or run a timer), record work done after the fact (backfill), schedule meetings with agenda, participants and outcomes (minutes), view and arrange kanban boards (columns, moving and ordering cards), and manage projects, versions, memberships and notifications; any other API v3 endpoint through `opcli api`. Load whenever the task mentions OpenProject, work packages (WP, #1234), tasks, bugs, epics, milestones, timesheets, time entries, "imputar horas", "apuntar horas", reminders, OpenProject meetings, agendas or minutes ("acta", "orden del día"), OpenProject boards or kanban ("tablero", columns, cards), or turning notes into OpenProject work. Use INSTEAD of calling the OpenProject API by hand.
+description: Read and change work in an OpenProject instance from the shell with the `opcli` CLI — list and search work packages, view them with comments and history, create, update (custom fields by name), change status along the workflow, comment (with images and @mentions that notify), dry-run any write with server-side validation, relate, watch, attach files, build parent/child hierarchies (epics), export them as Markdown files with frontmatter, bulk-update several work packages, set personal reminders, log and review time (or run a timer), record work done after the fact (backfill), schedule meetings with agenda, participants and outcomes (minutes), view and arrange kanban boards (columns, moving and ordering cards), read and edit project wiki pages as Markdown (tree, create, update, rename, move, delete), and manage projects, versions, memberships and notifications; any other API v3 endpoint through `opcli api`. Load whenever the task mentions OpenProject, work packages (WP, #1234), tasks, bugs, epics, milestones, timesheets, time entries, "imputar horas", "apuntar horas", reminders, OpenProject meetings, agendas or minutes ("acta", "orden del día"), OpenProject boards or kanban ("tablero", columns, cards), an OpenProject wiki or wiki page, or turning notes into OpenProject work. Use INSTEAD of calling the OpenProject API by hand.
 ---
 
 # opcli — OpenProject from the shell
@@ -22,6 +22,8 @@ packages; `language: es` writes generated comments in Spanish. Never edit the
 file or ask for the key yourself: if it is missing or wrong, tell the user to
 run `opcli config init --url <url> --api-key <key>` (it also takes
 `--project`, `--default-type`, `--language`, `--file`, `--no-verify`).
+The `wiki` commands also need `OPENPROJECT_USERNAME` and
+`OPENPROJECT_PASSWORD` (see Wiki).
 
 ```sh
 opcli whoami -o json          # is the server reachable and the key valid?
@@ -57,6 +59,10 @@ are UTC in JSON; text output shows them in local time, to the minute.
 | `board get` | `{id, name, project, kind, attribute?, filters, url, columns: [{position, name, value?, queryId, widgetId, total, cards: [{id, displayId?, subject, type, status, assignee?, priority?, dueDate?, project?, position?}]}]}` (see Boards) |
 | `board create`, `board update`, `board column …` | the board as `board get`, without `total` and `cards` |
 | `board card move`, `board card add` | `{wp, board, from?, to, changed?, value?, position?}` |
+| `wiki list` | `{total, count, items: [{slug, title, parent?, children?, depth, project, url}]}`, parents before their subpages |
+| `wiki get` | `{slug, title, parent?, children?, depth, project, url, id, version, text}` |
+| `wiki create` | `{slug, title, parent?, project, url, uploaded?}` |
+| `wiki update` | `{slug, title, parent?, project, url, changed: [text, parent, title], uploaded?}` |
 
 Records are flattened from HAL: a link becomes its title plus an id
 (`"status": "In progress", "statusId": 7`); Markdown fields are plain strings;
@@ -609,10 +615,63 @@ not in it: `wp export` covers them. A project the server lists below the root
 whose parent links do not reach it is left out with a warning on stderr. Text
 output is an indented tree.
 
+## Wiki
+
+OpenProject's API has no wiki (only a page's title and attachments), so the
+`wiki` commands drive the **web UI**: they log in with `OPENPROJECT_USERNAME`
+and `OPENPROJECT_PASSWORD` (the API key does not open it). If they are not
+set, tell the user; never ask for the password in the chat. The session
+cookie is kept in the user's cache directory and reused until it expires,
+so a script logs in once.
+
+```sh
+opcli wiki list -p demo-project                          # the tree (text: indented titles with slugs)
+opcli wiki get deploy-guide -p demo-project              # text output = the Markdown alone
+opcli wiki get deploy-guide -p demo-project --version 3   # an earlier version
+opcli wiki get deploy-guide -p demo-project -o json | jq '{title, version, parent, children}'
+opcli wiki create -p demo-project --title "Deploy guide" --text-file deploy.md
+opcli wiki create -p demo-project --title "Rollback" --parent deploy-guide --text "# Rollback" -m "first draft"
+opcli wiki update deploy-guide -p demo-project --text-file deploy.md -m "Add rollback"
+opcli wiki update deploy-guide -p demo-project --title "Deployment guide"   # renames: new slug
+opcli wiki update rollback -p demo-project --parent none                  # to the top level
+opcli wiki delete old-notes -p demo-project --yes
+opcli wiki delete manual -p demo-project --children keep --yes            # subpages move to the top level
+```
+
+- Pages are named by their **slug**, the last part of their URL. OpenProject
+  derives it from the title, dropping accents and symbols ("Instalación &
+  arranque" → `instalacion-and`) and adding `-1` when taken: **titles can
+  repeat, slugs cannot**. After `create` or a rename, read the slug from the
+  result; never build it yourself. `get` and `update` also accept the page
+  URL or a title that names exactly one page; `delete` only the slug.
+- `get` returns the Markdown exactly as stored (`text`); in text output it
+  prints only that, so it can go straight to a file. `version` is the
+  current version number.
+- `update` changes only what you pass. Text equal to the current one is not
+  saved again (`changed: []`, no new version): re-sending a file is safe.
+  `--title` renames the page and its slug, and OpenProject redirects the old
+  address and links. `--parent` refuses the page itself or its subpages.
+- Local images in the Markdown are uploaded as attachments of the page and
+  their links rewritten, as in work packages; on `create` this happens right
+  after the page exists (OpenProject merges both saves into one version).
+- `delete` of a page with subpages needs `--children keep` or `--children
+  delete`; the error lists them.
+- Every write takes `--dry-run`: it lists the form submissions it would send
+  (`requests`, the form fields as `body`) and, with images, `images`.
+- A concurrent edit is detected (`someone changed the page meanwhile`): read
+  the page again and reapply the change.
+- **Login failures**: a wrong password, a second factor (2FA) or a forced
+  password change fail with that reason. Do **not** retry a failed login:
+  OpenProject blocks the account's web login, browser included, for 30
+  minutes after 20 attempts in a minute (`too many attempts`).
+- This works through the web pages of OpenProject 17, not a public contract:
+  after an OpenProject upgrade, a form that cannot be read fails with
+  `no … form`; tell the user rather than working around it.
+
 ## Anything else: the raw API
 
-opcli embeds the OpenAPI spec of API v3. For what no command covers (wiki
-pages, news, custom actions…):
+opcli embeds the OpenAPI spec of API v3. For what no command covers (news,
+documents, custom actions…):
 
 ```sh
 opcli api endpoints news                         # find the endpoint
@@ -673,6 +732,7 @@ opcli reminder delete 3 --yes
 opcli project delete old-stuff --yes        # everything in it
 opcli board delete 12 --yes                 # the board and its column queries, not the work packages
 opcli board column remove 12 --column "On hold" --yes
+opcli wiki delete old-notes -p demo-project --yes   # and its history
 opcli api request DELETE work_packages/42 --yes
 ```
 
@@ -694,7 +754,9 @@ Say so instead of improvising:
 - creating or editing users, groups, roles, types, statuses, custom field
   definitions or workflows (admin settings): read-only or web UI;
 - filtering by user or version custom fields (OpenProject has no filter for
-  them).
+  them);
+- wiki page history lists, protection, menu items and the wiki of a project
+  whose wiki module is off (`wiki get --version N` reads old versions).
 
 Some of these are reachable through `opcli api` if the user's permissions
 allow it: check `api endpoints` and ask before writing.

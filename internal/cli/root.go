@@ -52,6 +52,7 @@ func (s *state) env() (*ops.Env, error) {
 	env := ops.NewEnv(c, cfg.Project)
 	env.DefaultType = cfg.DefaultType
 	env.Language = cfg.Language
+	env.WebUser, env.WebPassword = cfg.Username, cfg.Password
 	env.Warn = os.Stderr
 	return env, nil
 }
@@ -198,6 +199,8 @@ current directory > config file. See 'opcli help auth'.`,
 			if cfg.APIKey == "" {
 				out["api_key"] = ""
 			}
+			out["username"] = cfg.Username
+			out["password"] = map[bool]string{true: "set", false: ""}[cfg.Password != ""]
 			if st.output() == "json" {
 				return ops.RenderJSON(cmd.OutOrStdout(), out)
 			}

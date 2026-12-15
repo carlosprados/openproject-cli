@@ -169,7 +169,7 @@ func opCommand(op *ops.Op, st *state) *cobra.Command {
 
 // planNotes are result keys worth showing in a dry run: what the op found
 // out while preparing the requests.
-var planNotes = []string{"mentioned", "unresolvedMentions"}
+var planNotes = []string{"mentioned", "unresolvedMentions", "images"}
 
 // renderPlan prints what a dry run would have sent.
 func renderPlan(w io.Writer, format string, reqs []client.Recorded, res any) error {
