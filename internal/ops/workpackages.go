@@ -1091,11 +1091,13 @@ that notifies the user (the result lists "mentioned", and
   git log -1 --format=%B | opcli wp comment 42 --body-file -
   opcli wp comment 42 --body-file notes/review.md   # with ![](shot.png) inside
   opcli wp comment 42 --body "@jane can you review?"
-  opcli wp comment 42 --body "Customer budget is tight" --internal`,
+  opcli wp comment 42 --body "Customer budget is tight" --internal
+  opcli wp comment 42 --body-file imported.md --notify=false   # nobody is emailed`,
 	Params: []Param{
 		pID("Work package"),
 		{Name: "body", Kind: String, Required: true, File: true, Short: "b", Desc: "Comment text (Markdown)"},
 		pInternal,
+		{Name: "notify", Kind: Bool, Default: true, Desc: "Send notifications for the comment (mentions included)"},
 	},
 	Safety: Write,
 	Run: func(ctx context.Context, e *Env, a Args) (any, error) {
@@ -1104,7 +1106,11 @@ that notifies the user (the result lists "mentioned", and
 			return nil, err
 		}
 		return e.writeComment(ctx, id, a, func(body string) (map[string]any, error) {
-			return e.C.Post(ctx, fmt.Sprintf("/work_packages/%d/activities", id), commentBody(body, a))
+			var q url.Values
+			if !a.Bool("notify") {
+				q = url.Values{"notify": {"false"}}
+			}
+			return e.C.JSON(ctx, "POST", fmt.Sprintf("/work_packages/%d/activities", id), q, commentBody(body, a))
 		})
 	},
 }

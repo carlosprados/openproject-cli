@@ -48,6 +48,10 @@ func applyServer(t *testing.T) (*httptest.Server, *[]string) {
 			// the replica #20 has a child of the team's, not in the manifest
 			_, _ = w.Write([]byte(`{"total":1,"count":1,"_embedded":{"elements":[
 				{"id":25,"subject":"Team sub-task","lockVersion":2,"_links":{"project":{"href":"/api/v3/projects/5"}}}]}}`))
+		case p == "/api/v3/work_packages/10/activities":
+			_, _ = w.Write([]byte(`{"total":2,"count":2,"_embedded":{"elements":[
+				{"id":1,"comment":{"format":"markdown","raw":"*Jira K-1 · comment 1*\n\nold"}},
+				{"id":2,"comment":{"format":"markdown","raw":"**JIRAUSER1** · 2026-10-01 09:15 (Jira)\n\ncopied"}}]}}`))
 		case p == "/api/v3/work_packages/20":
 			_, _ = w.Write([]byte(`{"id":20,"lockVersion":4}`))
 		case p == "/api/v3/projects/DEMO":
@@ -458,5 +462,42 @@ work_packages:
 	}
 	if it := r.WorkPackages[0]; it.Action != "unchanged" || it.Note != "" || len(*writes) > 0 {
 		t.Fatalf("#10 lives in a manifest project, not a replica: %+v %v", it, *writes)
+	}
+}
+
+func TestApplyAddsOnlyMissingComments(t *testing.T) {
+	srv, writes := applyServer(t)
+	env := NewEnv(client.New(srv.URL, "k"), "")
+	manifest := strings.Replace(applyBase, "    status: Doing\n", `    status: Doing
+    comments:
+      - ref: Jira K-1 · comment 1
+        body: already there
+      - ref: Jira K-1 · comment 2
+        aliases: ["2026-10-01 09:15 (Jira)"]
+        body: copied by the old tool
+      - ref: Jira K-1 · comment 3
+        body: new one
+`, 1)
+	r, err := runApplyFile(t, env, manifest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Comments) != 1 || r.Comments[0].Note != "Jira K-1 · comment 3" || r.Summary["comment"] != 1 {
+		t.Errorf("plan: %+v %v", r.Comments, r.Summary)
+	}
+	var posts []string
+	for _, w := range *writes {
+		if strings.Contains(w, "/activities") {
+			posts = append(posts, w)
+		}
+	}
+	if len(posts) != 1 || !strings.HasPrefix(posts[0], "POST /api/v3/work_packages/10/activities?notify=false ") ||
+		!strings.Contains(posts[0], `"raw":"*Jira K-1 · comment 3*\n\nnew one"`) {
+		t.Errorf("one quiet comment with its ref first: %v", posts)
+	}
+
+	bad := strings.Replace(applyBase, "    status: Doing\n", "    status: Doing\n    comments: [{body: no ref}]\n", 1)
+	if _, err := runApplyFile(t, env, bad, Args{}); err == nil || !strings.Contains(err.Error(), "comments[0]: ref is required") {
+		t.Errorf("a comment without ref: %v", err)
 	}
 }
