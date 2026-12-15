@@ -87,6 +87,7 @@ Generated with `opcli docs`. Global flags: `--config`, `--url`, `--api-key`, `-o
 | `opcli wp flow` | read-only | Throughput and cycle time: work packages closed in a period, with their status history |
 | `opcli wp get` | read-only | Show a work package with description, relations, children and attachments |
 | `opcli wp list` | read-only | List and search work packages with filters |
+| `opcli wp move` | writes | Move work packages to another project, with or without their children |
 | `opcli wp relation add` | writes | Relate two work packages |
 | `opcli wp relation delete` | **destructive** | Delete a relation by its id (see 'wp relation list') |
 | `opcli wp relation list` | read-only | List relations of a work package |
@@ -184,8 +185,8 @@ never a guess. Keep the prefix when renaming a work package by hand.
 On update only the fields in the entry's "owns" list are written (default:
 subject, description, type, parent, version, project); the rest belong to
 the team, and a difference there is reported as "ignored". A different
-project moves the work package (its children move only if they are in the
-manifest too).
+project moves the work package; its children move only if they are in the
+manifest too, the others stay where they are, still attached.
 
 Every create and update is validated by the server first. --dry-run prints
 the whole plan and every problem at once: types not enabled in a project,
@@ -2043,6 +2044,55 @@ Effect: read-only
   opcli wp list --assignee me -o json            # machine-readable
 ```
 
+## opcli wp move
+
+Move work packages to another project, with or without their children
+
+Move a work package to another project. OpenProject moves all of its
+descendants with it (children, grandchildren, even those that live in a
+third project), so when it has any you must choose:
+
+  --with-children   they all move too (what the server does)
+  --keep-children   they stay where they are: the direct children are
+                    detached, the work package moves, and they are attached
+                    back, so the hierarchy survives across projects
+
+The move itself goes through the server's form first, like 'wp update': a
+type not enabled in the target, a version it cannot see or an assignee who
+is not a member there fails before anything is written. Fix them in the
+same call with --type, --version, --category, --assignee or --responsible.
+
+The server checks none of that for the descendants that move along: it
+silently clears versions the target cannot see and categories (they belong
+to the old project), and keeps types not enabled there and assignees who
+are not members. Each of those is reported as a warning; --dry-run lists
+the descendants that would move and every warning without writing.
+
+Notifications follow --notify for the moved work package; detaching and
+attaching children back never notifies.
+
+Effect: writes
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `<id>` (arg) | string |  | **required** Work package id, or several (42 43) to move each |
+| `--to` | string |  | **required** Target project (id, identifier or name) |
+| `--with-children` | bool |  | Move its descendants too (required when it has any, unless --keep-children) |
+| `--keep-children` | bool |  | Leave its children where they are, still attached to it |
+| `--type` | string |  | Also set the type (one enabled in the target) |
+| `--version` | string |  | Also set the version: a version of the target, or 'none' |
+| `--category` | string |  | Also set the category: one of the target, or 'none' |
+| `--assignee` | string |  | Also set the assignee: me, none, or login/email/name/id |
+| `--responsible` | string |  | Also set the accountable: me, none, or login/email/name/id |
+| `--notify` | bool | `true` | Send email notifications for the move |
+
+```sh
+  opcli wp move 42 --to OPS --dry-run
+  opcli wp move 42 --to OPS --with-children
+  opcli wp move 42 43 --to OPS --keep-children --version none
+  opcli wp move 42 --to OPS --type Task --assignee none --notify=false
+```
+
 ## opcli wp relation add
 
 Relate two work packages
@@ -2127,7 +2177,9 @@ Update fields of a work package (status, assignee, dates, ...)
 Update only the fields you pass. The lock version is handled for you (a
 concurrent edit triggers one automatic retry). Pass 'none' to clear user,
 parent, version, category, dates or estimates. --comment adds a comment in
-the same call. --project moves the work package to another project.
+the same call. --project moves the work package to another project, and
+OpenProject moves all its descendants with it without checking them: use
+'opcli wp move' to choose, and to see what they lose.
 
 Custom fields go by name with --field NAME=VALUE ("NAME=" clears). The
 server validates the change through its form before anything is written: a

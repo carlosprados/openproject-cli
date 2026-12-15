@@ -759,7 +759,9 @@ var wpUpdate = &Op{
 	Long: `Update only the fields you pass. The lock version is handled for you (a
 concurrent edit triggers one automatic retry). Pass 'none' to clear user,
 parent, version, category, dates or estimates. --comment adds a comment in
-the same call. --project moves the work package to another project.
+the same call. --project moves the work package to another project, and
+OpenProject moves all its descendants with it without checking them: use
+'opcli wp move' to choose, and to see what they lose.
 
 Custom fields go by name with --field NAME=VALUE ("NAME=" clears). The
 server validates the change through its form before anything is written: a
