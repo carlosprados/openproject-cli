@@ -47,6 +47,12 @@ Tested against OpenProject 17.8 (API v3).
   uploaded as an attachment and rendered; `--attach` sends files along with a
   create or update (on create they are claimed atomically by the new work
   package).
+- **Apply**: make OpenProject match a YAML manifest of projects, versions,
+  work packages and relations, repeatably. Work packages carry their
+  external key in the subject, `[KEY] subject`, so nothing needs setting up
+  in OpenProject; replicas named that way in other projects are adopted,
+  only owned fields are updated, and `--dry-run` lists the plan and every
+  problem at once.
 - **Boards**: list and view kanban boards with their cards in board order;
   create boards by status, assignee, version, subproject or parent, or free
   ones; add, remove, move and rename columns; drag cards between columns
