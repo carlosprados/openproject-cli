@@ -69,6 +69,10 @@ Tested against OpenProject 17.8 (API v3).
 - **Meetings**: schedule with participants and a video call link, agenda items
   (free text or work packages), states, and outcomes linked to follow-up work.
 - **Reminders** on work packages, and **bulk updates** (`wp update 42 43 44 …`).
+- **From Jira**: `opcli manifest from-jira issues.json --map map.yaml` turns
+  issues read with jira8 into a manifest for `apply`: projects by epic,
+  types, statuses and users mapped, comments copied once with an
+  attribution line, attachments linked.
 - **Moving** to another project: `opcli wp move 42 --to ops --with-children`
   (or `--keep-children`), with a dry run that lists the descendants that go
   along and what the server silently clears or leaves inconsistent in them.

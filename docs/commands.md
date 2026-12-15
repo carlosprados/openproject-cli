@@ -20,6 +20,7 @@ Generated with `opcli docs`. Global flags: `--config`, `--url`, `--api-key`, `-o
 | `opcli board get` | read-only | Show a board: its columns, left to right, with their cards in board order |
 | `opcli board list` | read-only | List the boards of a project (or of every project) |
 | `opcli board update` | writes | Rename a board |
+| `opcli manifest from-jira` | read-only | Turn Jira issues (jira8 JSON) into an apply manifest |
 | `opcli meeting agenda add` | writes | Add an agenda item (free text or a work package) to a meeting |
 | `opcli meeting agenda delete` | **destructive** | Remove an agenda item |
 | `opcli meeting agenda update` | writes | Change an agenda item |
@@ -195,8 +196,12 @@ unknown users or versions, keys that point nowhere. Without --dry-run any
 problem stops apply before it writes anything. Work packages of projects
 the manifest creates are validated when their project exists.
 
+Comments are append-only: each is posted once, as "*ref*" and its body; a
+comment that already contains its ref or one of its aliases counts as
+posted. 'opcli manifest from-jira' writes such manifests from Jira issues.
+
 Order: projects, versions, work packages (parents first), relations,
---prune. Notifications are off unless --notify. If a write fails, run it
+comments, --prune. Notifications are off unless --notify. If a write fails, run it
 again: what was written has its key and is matched.
 
 --prune closes only work packages whose key shares a prefix with the
@@ -229,6 +234,8 @@ Manifest:
       description: …
       follows: [WEB-10, {key: API-3, lag: 2}]
       fields: {Customer: ACME}
+      comments:                    # added once: ref (or an alias) marks it
+        - {ref: "Tracker WEB-12 · comment 77", aliases: ["…"], body: …}
       owns: [subject, description, start, due]   # replaces the default
 
 Effect: writes
@@ -517,6 +524,78 @@ Effect: writes
 
 ```sh
   opcli board update 12 --name "Team kanban"
+```
+
+## opcli manifest from-jira
+
+Turn Jira issues (jira8 JSON) into an apply manifest
+
+Read Jira issues as jira8 prints them and write a manifest for 'opcli apply':
+one work package per issue, keyed by the issue key ("[ABC-12] Summary"),
+so a replica made by another tool is adopted and a rerun changes nothing.
+It reads files only and never calls Jira or OpenProject: run
+'opcli apply --dry-run' on the result to see what the server says.
+
+Input: 'jira8 issue view KEY --markdown -o json' for each issue (one object,
+an array, or several objects one after another). --markdown matters: the
+description and the comments are taken as they come.
+
+Each entry gets:
+  - project: from the first "place" rule that matches the issue (rules with
+    "under" match an issue and everything below it in the input), else
+    "project";
+  - type, status, priority: through the map (a name not mapped is kept;
+    priority only when "priorities" is given);
+  - parent: the sub-task's parent, else the Epic Link (epic_link_field);
+  - assignee: through "users" (Jira username or email), else the Jira
+    email; "none" when unassigned;
+  - due: the Jira due date;
+  - fields: per OpenProject type, a custom field filled from a Jira field
+    (created, updated, resolutiondate, duedate, reporter, or a field id);
+  - description: the Jira description plus a link to the issue ("link"),
+    since attachments are not copied (an image of an attachment becomes a
+    link to it in Jira);
+  - comments: each one once, with an attribution line ("comment_ref") that
+    apply uses to recognise it on the next run; "comment_aliases" are other
+    marks that also count as already copied (a replica made by another
+    tool), with {key}, {id}, {author}, {date} and {time} (YYYY-MM-DD HH:MM);
+  - owns: subject, description, type, parent, version, project, status
+    and assignee, or --owns: Jira decides those fields until the cutover;
+    after it, generate with an --owns that leaves the team's fields out.
+
+Map (YAML):
+  adopt_from: [ABC]            # projects holding "[ABC-n]" replicas
+  project: ACME                # default target project
+  place:                       # first match wins
+    - under: ABC-42            # an epic (or any issue) and all below it
+      project: ACME-WEB
+    - jira_project: OPS
+      project: ACME-OPS
+  epic_link_field: customfield_10001
+  types: {Story: User story, Sub-task: Task}
+  statuses: {Done: Closed, "To deploy": Closed}
+  priorities: {Major: Normal}
+  users: {jdoe: jane@example.com}
+  fields: {Bug: {"Detected on": created}}
+  link: "Jira: [{key}]({url})"
+  comment_ref: "Jira {key} · comment {id} · {author} · {date}"
+  comment_aliases: ["{time} (Jira)"]   # how another tool marked copied comments
+  owns: [subject, description, type, parent, project, status]
+
+Effect: read-only
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `<issues>` (arg) | string |  | **required** jira8 JSON file of issues ('-' for stdin) |
+| `--map` | string |  | **required** YAML map: projects, types, statuses, users, fields |
+| `--owns` | list |  | Fields Jira decides on update, replacing the map's and the default (comma-separated) |
+| `--out` | string |  | Write the manifest to this file instead of printing it |
+
+```sh
+  opcli manifest from-jira issues.json --map map.yaml --out manifest.yaml
+  opcli apply -f manifest.yaml --dry-run
+  opcli manifest from-jira issues.json --map map.yaml --owns subject,description,type,parent,project --out manifest.yaml
+  cat issues.json | opcli manifest from-jira - --map map.yaml -o json | jq '.work_packages | length'
 ```
 
 ## opcli meeting agenda add
@@ -1668,6 +1747,7 @@ Effect: writes
 | `<id>` (arg) | string |  | **required** Work package id |
 | `--body` | string |  | **required** Comment text (Markdown) |
 | `--internal` | bool |  | Internal comment, visible only to roles allowed to see internal comments (Enterprise; enabled per project) |
+| `--notify` | bool | `true` | Send notifications for the comment (mentions included) |
 
 ```sh
   opcli wp comment 42 --body "Deployed to staging"
@@ -1675,6 +1755,7 @@ Effect: writes
   opcli wp comment 42 --body-file notes/review.md   # with ![](shot.png) inside
   opcli wp comment 42 --body "@jane can you review?"
   opcli wp comment 42 --body "Customer budget is tight" --internal
+  opcli wp comment 42 --body-file imported.md --notify=false   # nobody is emailed
 ```
 
 ## opcli wp comment-edit

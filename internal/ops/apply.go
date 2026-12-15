@@ -53,8 +53,12 @@ unknown users or versions, keys that point nowhere. Without --dry-run any
 problem stops apply before it writes anything. Work packages of projects
 the manifest creates are validated when their project exists.
 
+Comments are append-only: each is posted once, as "*ref*" and its body; a
+comment that already contains its ref or one of its aliases counts as
+posted. 'opcli manifest from-jira' writes such manifests from Jira issues.
+
 Order: projects, versions, work packages (parents first), relations,
---prune. Notifications are off unless --notify. If a write fails, run it
+comments, --prune. Notifications are off unless --notify. If a write fails, run it
 again: what was written has its key and is matched.
 
 --prune closes only work packages whose key shares a prefix with the
@@ -87,6 +91,8 @@ Manifest:
       description: …
       follows: [WEB-10, {key: API-3, lag: 2}]
       fields: {Customer: ACME}
+      comments:                    # added once: ref (or an alias) marks it
+        - {ref: "Tracker WEB-12 · comment 77", aliases: ["…"], body: …}
       owns: [subject, description, start, due]   # replaces the default`,
 	Example: `  opcli apply -f manifest.yaml --dry-run
   opcli apply -f manifest.yaml
@@ -161,6 +167,7 @@ type mWorkPack struct {
 	PercentDone scalar            `yaml:"percent_done"`
 	Description scalar            `yaml:"description"`
 	Follows     []mFollow         `yaml:"follows"`
+	Comments    []mComment        `yaml:"comments"`
 	Fields      map[string]fieldV `yaml:"fields"`
 	Owns        []string          `yaml:"owns"`
 	Unknown     map[string]any    `yaml:",inline"`
@@ -185,6 +192,16 @@ func (f *fieldV) UnmarshalYAML(n *yaml.Node) error {
 		return fmt.Errorf("line %d: a field value is a value or a list", n.Line)
 	}
 	return nil
+}
+
+// mComment is a comment apply adds once: ref identifies it among the work
+// package's comments (it is written as the comment's first line); a comment
+// that carries one of the aliases (written by another tool) counts too.
+type mComment struct {
+	Ref     scalar         `yaml:"ref"`
+	Aliases []scalar       `yaml:"aliases"`
+	Body    scalar         `yaml:"body"`
+	Unknown map[string]any `yaml:",inline"`
 }
 
 type mFollow struct {
@@ -242,6 +259,7 @@ type ApplyResult struct {
 	Versions     []PlanItem     `json:"versions"`
 	WorkPackages []PlanItem     `json:"workPackages"`
 	Relations    []PlanItem     `json:"relations"`
+	Comments     []PlanItem     `json:"comments"`
 	Summary      map[string]int `json:"summary"`
 }
 
@@ -315,6 +333,7 @@ type applyState struct {
 	projBodies []map[string]any // payload of each Projects item
 	verWrites  []versionWrite   // one per Versions item
 	relWrites  []relWrite
+	comWrites  []comWrite
 	prunes     []pruneWrite
 	pruneSID   int
 }
@@ -335,7 +354,7 @@ func runApply(ctx context.Context, e *Env, a Args) (any, error) {
 	s := &applyState{
 		e: e, m: m, notify: a.Bool("notify"),
 		res: &ApplyResult{DryRun: e.DryRun, Problems: []ApplyProblem{}, Warnings: []ApplyProblem{},
-			Projects: []PlanItem{}, Versions: []PlanItem{}, WorkPackages: []PlanItem{}, Relations: []PlanItem{}},
+			Projects: []PlanItem{}, Versions: []PlanItem{}, WorkPackages: []PlanItem{}, Relations: []PlanItem{}, Comments: []PlanItem{}},
 		projects: map[string]int{}, newVers: map[string]map[string]bool{}, types: map[int]map[int]bool{},
 		forms: map[[2]int]map[string]fieldDef{}, byKey: map[string][]map[string]any{},
 		replica: map[int]bool{}, planOf: map[string]*wpPlan{},
@@ -362,7 +381,7 @@ func runApply(ctx context.Context, e *Env, a Args) (any, error) {
 }
 
 func (s *applyState) plan(ctx context.Context, prune string) error {
-	for _, step := range []func(context.Context) error{s.planProjects, s.planVersions, s.index, s.planWorkPackages, s.planRelations} {
+	for _, step := range []func(context.Context) error{s.planProjects, s.planVersions, s.index, s.planWorkPackages, s.planRelations, s.planComments} {
 		if err := step(ctx); err != nil {
 			return err
 		}
@@ -375,7 +394,7 @@ func (s *applyState) plan(ctx context.Context, prune string) error {
 
 func (s *applyState) finish() *ApplyResult {
 	sum := map[string]int{"problems": len(s.res.Problems)}
-	for _, list := range [][]PlanItem{s.res.Projects, s.res.Versions, s.res.WorkPackages, s.res.Relations} {
+	for _, list := range [][]PlanItem{s.res.Projects, s.res.Versions, s.res.WorkPackages, s.res.Relations, s.res.Comments} {
 		for _, it := range list {
 			sum[it.Action]++
 		}
@@ -439,6 +458,19 @@ func (s *applyState) checkManifest() bool {
 		keys[entry] = true
 		if w.Project == "" {
 			s.problem(entry, "manifest", "project is required")
+		}
+		refs := map[string]bool{}
+		for j, c := range w.Comments {
+			for k := range c.Unknown {
+				s.problem(entry, "manifest", "comments[%d]: unknown key %q", j, k)
+			}
+			switch {
+			case strings.TrimSpace(string(c.Ref)) == "" || strings.Contains(string(c.Ref), "\n"):
+				s.problem(entry, "manifest", "comments[%d]: ref is required, one line that identifies the comment", j)
+			case refs[string(c.Ref)]:
+				s.problem(entry, "manifest", "comments[%d]: ref %q listed twice", j, c.Ref)
+			}
+			refs[string(c.Ref)] = true
 		}
 		for _, o := range w.Owns {
 			if !validOwn(o) && w.Fields[o] == "" && !hasField(w.Fields, o) {
@@ -1298,6 +1330,54 @@ func (s *applyState) planRelations(ctx context.Context) error {
 	return nil
 }
 
+type comWrite struct {
+	key, ref, body string
+}
+
+// planComments adds the entries' comments whose ref no comment of the work
+// package carries yet.
+func (s *applyState) planComments(ctx context.Context) error {
+	for _, p := range s.plans {
+		if len(p.entry.Comments) == 0 {
+			continue
+		}
+		key := string(p.entry.Key)
+		var existing []string
+		if p.id != 0 {
+			acts, err := s.e.activities(ctx, p.id)
+			if err != nil {
+				return err
+			}
+			for _, a := range acts {
+				if c := hal.String(a["comment"]); c != "" {
+					existing = append(existing, c)
+				}
+			}
+		}
+		for _, c := range p.entry.Comments {
+			ref := strings.TrimSpace(string(c.Ref))
+			marks := []string{ref}
+			for _, al := range c.Aliases {
+				if a := strings.TrimSpace(string(al)); a != "" {
+					marks = append(marks, a)
+				}
+			}
+			found := false
+			for _, e := range existing {
+				for _, m := range marks {
+					found = found || strings.Contains(e, m)
+				}
+			}
+			if found {
+				continue
+			}
+			s.res.Comments = append(s.res.Comments, PlanItem{Key: key, Action: "comment", ID: p.id, Note: ref})
+			s.comWrites = append(s.comWrites, comWrite{key: key, ref: ref, body: string(c.Body)})
+		}
+	}
+	return nil
+}
+
 type pruneWrite struct {
 	id   int
 	lock any
@@ -1487,6 +1567,16 @@ func (s *applyState) execute(ctx context.Context) error {
 		}
 		if _, err := s.e.C.Post(ctx, fmt.Sprintf("/work_packages/%d/relations", from), body); err != nil {
 			return fmt.Errorf("%s follows %s: %w", r.from, r.to, err)
+		}
+	}
+	for _, cw := range s.comWrites {
+		id := s.idOf(cw.key)
+		text := "*" + cw.ref + "*"
+		if b := strings.TrimSpace(cw.body); b != "" {
+			text += "\n\n" + b
+		}
+		if _, err := s.e.C.JSON(ctx, "POST", fmt.Sprintf("/work_packages/%d/activities", id), s.wpQuery(), map[string]any{"comment": hal.Text(text)}); err != nil {
+			return fmt.Errorf("%s: comment %q: %w", cw.key, cw.ref, err)
 		}
 	}
 	for _, pw := range s.prunes {
@@ -1811,6 +1901,7 @@ func renderApply(w io.Writer, v any) error {
 	section("Versions", r.Versions)
 	section("Work packages", r.WorkPackages)
 	section("Relations", r.Relations)
+	section("Comments", r.Comments)
 	var parts []string
 	for _, k := range planKeys(r.Summary) {
 		parts = append(parts, fmt.Sprintf("%s %d", k, r.Summary[k]))

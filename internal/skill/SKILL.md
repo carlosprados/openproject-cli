@@ -64,7 +64,8 @@ are UTC in JSON; text output shows them in local time, to the minute.
 | `wiki get` | `{slug, title, parent?, children?, depth, project, url, id, version, text}` |
 | `wiki create` | `{slug, title, parent?, project, url, uploaded?}` |
 | `wiki update` | `{slug, title, parent?, project, url, changed: [text, parent, title], uploaded?}` |
-| `apply` | `{dryRun?, problems: [{entry, kind, message}], warnings, projects, versions, workPackages, relations: [{key, action, id?, subject?, changes?: {field: {from, to}}, ignored?, note?}], summary: {action: n}}` (see Apply) |
+| `apply` | `{dryRun?, problems: [{entry, kind, message}], warnings, projects, versions, workPackages, relations, comments: [{key, action, id?, subject?, changes?: {field: {from, to}}, ignored?, note?}], summary: {action: n}}`; a comment to add is `{key, action: "comment", id?, note: ref}` (see Apply) |
+| `manifest from-jira` | the manifest `{adopt_from?, work_packages: [{key, project, type?, subject, parent?, status?, priority?, assignee?, due?, fields?, description?, comments?: [{ref, aliases?, body?}], owns}]}` (YAML in text output); with `--out`, `{ok, message}` (see From Jira) |
 
 Records are flattened from HAL: a link becomes its title plus an id
 (`"status": "In progress", "statusId": 7`); Markdown fields are plain strings;
@@ -375,6 +376,7 @@ opcli wp remind 42 --at "tomorrow 9:00" --note "Call the customer"
 opcli wp comment 42 --body "Deployed to staging"
 opcli wp comment 42 --body "@jane can you review the migration?"
 opcli wp comment 42 --body "Customer budget is tight" --internal
+opcli wp comment 42 --body-file imported.md --notify=false   # nobody notified, mentions included
 opcli wp comment-edit 1234 --body "Deployed to production"
 opcli wp relation add 43 --type follows --to 42 --lag 2
 opcli wp relation add 43 --type relates --to 30 --description "same root cause"
@@ -650,6 +652,10 @@ work_packages:
     description: …
     follows: [WEB-10, {key: API-3, lag: 2}]
     fields: {Customer: ACME}
+    comments:                    # added once each, never edited
+      - ref: Tracker WEB-12 · comment 77 · Ann · 2026-11-02   # identifies it
+        aliases: ["2026-11-02 10:07 (Tracker)"]   # marks another tool left
+        body: Text in Markdown
     owns: [subject, description, start, due]
 ```
 
@@ -683,15 +689,68 @@ work_packages:
   `warning` names any other); their work packages are validated once the
   project exists, so a run can stop there: fix it and run apply again.
   What was written is matched by its key.
+- **Comments** are append-only: each is posted as `*ref*` and its body, and
+  a comment of the work package that contains its `ref` or one of its
+  `aliases` counts as already there, so a rerun adds none. They are never
+  edited or deleted; `comments` in the plan lists only the ones to add.
 - Order: projects (parents first), versions, work packages (parents
-  first), `follows` relations, `--prune`. `--prune STATUS` moves keyed work
+  first), `follows` relations, comments, `--prune`. `--prune STATUS` moves keyed work
   packages of the manifest's projects that are no longer entries to that
   status (with validation of the workflow); only keys with the same prefix
   as the manifest's (`ENOGV8-` for `ENOGV8-4298`), so a subject such as
   `[URGENT] …` is never taken for a key. `--notify` turns notifications
   on.
 - Not handled by apply: categories, memberships, archiving (`membership
-  add`, `project update --archive`), comments, deleting anything.
+  add`, `project update --archive`), editing comments, deleting anything.
+
+### From Jira
+
+`manifest from-jira` turns Jira issues (the JSON of the `jira8` CLI) into a
+manifest: one entry per issue keyed by the issue key, so the replicas of an
+older sync are adopted and a rerun changes nothing. It reads files only.
+
+```sh
+for k in $(cat keys.txt); do jira8 issue view "$k" --markdown -o json; done > issues.json
+opcli manifest from-jira issues.json --map map.yaml --out manifest.yaml
+opcli apply -f manifest.yaml --dry-run
+opcli manifest from-jira issues.json --map map.yaml --owns subject,description,type,parent,project --out manifest.yaml
+```
+
+```yaml
+adopt_from: [ABC]                 # projects with "[ABC-n]" replicas
+project: ACME                     # default target
+place:                            # first match wins
+  - under: ABC-42                 # an epic (or any issue) and everything below it
+    project: ACME-WEB
+  - jira_project: OPS
+    project: ACME-OPS
+epic_link_field: customfield_10001   # the instance's Epic Link field
+types: {Story: User story, Sub-task: Task}       # not mapped: same name
+statuses: {Done: Closed, "To deploy": Closed}
+priorities: {Major: Normal}       # only when given
+users: {jdoe: jane@example.com}   # Jira username or email; else the Jira email
+fields: {Bug: {"Detected on": created}}   # per type: custom field ← Jira field
+link: "Jira: [{key}]({url})"
+comment_ref: "Jira {key} · comment {id} · {author} · {date}"
+comment_aliases: ["{time} (Jira)"]   # how an older sync marked copied comments
+owns: [subject, description, type, parent, project, status]
+```
+
+- Input: `jira8 issue view --markdown -o json` objects (one, an array, or
+  several one after another). Without `--markdown` the Jira markup is
+  copied as it is.
+- `parent` is the sub-task's parent, else the Epic Link. `under` rules
+  follow that chain inside the input, so put the epic in the input too.
+  An issue no rule places and no default `project` is an error that names it.
+- Unassigned issues get `assignee: none`. Dates are the Jira date
+  (`created` → `2026-11-05`). Attachments are not copied: an image of one
+  becomes a link to it in Jira, and the description ends with `link`.
+- Default `owns`: apply's default plus `status` and `assignee`, so Jira
+  decides them while it is the source. After the cutover generate with an
+  `--owns` without the team's fields, or the next run puts Jira's back.
+- A comment's `ref` is its attribution line; `{time}` is `YYYY-MM-DD HH:MM`
+  in Jira's own offset, for matching comments an older sync copied.
+- Not converted: issue links, worklogs, watchers, labels, components.
 
 ## Projects, versions, members
 
